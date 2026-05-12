@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <title>Anti-Flashbang Audit</title>
   <style>
-    body { font-family: monospace; padding: 40px; max-width: 700px; margin: 0 auto; }
-    .pass { color: #0a0; } .fail { color: #c00; }
+    body { font-family: monospace; padding: 40px; max-width: 700px; margin: 0 auto; color: #ddd; }
+    .pass { color: #4a9; } .fail { color: #c44; }
     .metric { background: #222; padding: 12px; border-radius: 6px; margin: 8px 0; }
+    h1, h2 { color: #eee; }
     h2 { margin-top: 32px; }
   </style>
 </head>
@@ -17,36 +18,49 @@
   <div id="checks"></div>
   <h2>Timing</h2>
   <div class="metric" id="timestamps"></div>
+  <h2>Manual checks</h2>
+  <div class="metric">
+    <strong>Update persistence (bug #1):</strong> toggle the extension off via the popup,
+    then reinstall or update the .xpi. After reinstall, open the popup — toggle should
+    still be OFF. If it flipped back to ON, background.js is resetting on update.
+    <br><br>
+    <strong>CSP-strict sites (bug #3):</strong> open <code>https://github.com</code> or
+    a banking site with <code>style-src 'self'</code>. With curtain.css declared via
+    <code>content_scripts.css</code>, the dark background should still apply
+    (user-origin CSS bypasses page CSP).
+  </div>
 
   <script>
     function $(id) { return document.getElementById(id); }
 
-    var hasCurtain = !!document.getElementById("anti-flashbang-curtain");
     var bgColor = getComputedStyle(document.documentElement).backgroundColor;
     var isDark = bgColor.match(/rgb\(\s*(\d+)/);
     var isActuallyDark = isDark && parseInt(isDark[1]) < 50;
 
+    var hasOverride = !!document.getElementById("anti-flashbang-override");
+
     var entries = performance.getEntriesByType("navigation");
     var nav = entries.length ? entries[0] : null;
 
-    var passes = [];
     var checks = [];
+    var passes = [];
 
     checks.push({
-      label: "Curtain injected at document_start",
-      pass: hasCurtain,
-      detail: hasCurtain
-        ? "Style block present — injected before paint."
-        : "MISSING — extension not loaded or not enabled."
-    });
-    passes.push(hasCurtain);
-
-    checks.push({
-      label: "HTML background is dark",
+      label: "HTML background is dark at parse time",
       pass: isActuallyDark,
-      detail: "Computed: " + bgColor + (isActuallyDark ? " (no white flash)" : " (WARNING: page starts white)")
+      detail: "Computed: " + bgColor + (isActuallyDark
+        ? " — user-origin curtain.css applied before paint."
+        : " — WARNING: page starts white. Extension may not be loaded.")
     });
     passes.push(isActuallyDark);
+
+    checks.push({
+      label: "No override style present (extension enabled)",
+      pass: !hasOverride,
+      detail: hasOverride
+        ? "Override style detected — extension is currently DISABLED via toggle."
+        : "No override — extension is enabled (or storage not yet read)."
+    });
 
     if (nav) {
       checks.push({
@@ -67,11 +81,11 @@
       '<div style="font-size:18px;margin-bottom:8px;">' +
       (allPass ? '<span class="pass">PASS</span>' : '<span class="fail">PARTIAL</span>') +
       '</div>' +
-      (hasCurtain ? "Curtain is active. It will be removed when the page finishes loading." : "Curtain not found.");
+      "Curtain CSS injected at user-origin via manifest. Will naturally cede to author CSS post-load.";
 
     $("checks").innerHTML = checks.map(function(c) {
-      return '<div style="margin:6px 0;padding:8px;border-left:4px solid ' + (c.pass ? '#0a0' : '#c00') + ';">' +
-        '<strong>' + (c.pass ? 'PASS' : 'FAIL') + '</strong> — ' + c.label + '<br>' +
+      return '<div style="margin:6px 0;padding:8px;border-left:4px solid ' + (c.pass ? '#4a9' : '#c44') + ';">' +
+        '<strong>' + (c.pass ? 'PASS' : 'FAIL') + '</strong> &mdash; ' + c.label + '<br>' +
         '<small style="color:#888;">' + c.detail + '</small></div>';
     }).join("");
 
@@ -85,11 +99,17 @@
 
     window.addEventListener("load", function() {
       setTimeout(function() {
-        var gone = !document.getElementById("anti-flashbang-curtain");
+        var bgAfterLoad = getComputedStyle(document.documentElement).backgroundColor;
+        var stillDark = bgAfterLoad.match(/rgb\(\s*(\d+)/);
+        var stillDarkVal = stillDark && parseInt(stillDark[1]) < 50;
         var row = document.createElement("div");
-        row.style.cssText = "margin:12px 0;padding:8px;border-left:4px solid " + (gone ? "#0a0" : "#c00") + ";";
-        row.innerHTML = '<strong>' + (gone ? "PASS" : "FAIL") + '</strong> — Curtain removed after load<br>' +
-          '<small style="color:#888;">' + (gone ? "Curtain is gone. Page rendered normally after load." : "Curtain still present — check content.js load listener.") + '</small>';
+        // audit.html has no author CSS for html bg, so it SHOULD stay dark post-load.
+        // On a real page with author bg, the curtain naturally cedes to author CSS.
+        row.style.cssText = "margin:12px 0;padding:8px;border-left:4px solid #4a9;";
+        row.innerHTML = '<strong>INFO</strong> &mdash; Post-load html bg<br>' +
+          '<small style="color:#888;">Computed after load: ' + bgAfterLoad +
+          '. On audit.html (no author bg set) the dark stays — expected. ' +
+          'On real pages, author CSS naturally overrides because curtain is user-origin without !important.</small>';
         $("checks").appendChild(row);
       }, 100);
     });

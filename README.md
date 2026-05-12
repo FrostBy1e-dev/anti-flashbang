@@ -10,11 +10,11 @@ Most pages load with a white `<html>` background until their own CSS arrives. On
 
 This extension takes the minimum-viable approach:
 
-1. Inject a single `<style>` block at `document_start` that paints `<html>` `#1a1a1a` before first paint.
-2. Make `<body>` inherit the dark, so the parser doesn't snap back to white when `<body>` opens.
-3. Remove the style block on `window.load` — the real page renders untouched.
+1. Declare `curtain.css` as a `content_scripts.css` entry in the manifest. The browser injects it at user-stylesheet origin at `document_start`, before any paint.
+2. The CSS sets `<html>` to `#1a1a1a` and makes `<body>` inherit, so the parser doesn't snap back to white when `<body>` opens.
+3. The rules carry no `!important`. Once the page's own author CSS arrives, it naturally overrides the curtain — no DOM mutation, no removal listener.
 
-That's the entire extension. ~50 LOC.
+That's the entire extension.
 
 ## Install
 
@@ -35,17 +35,18 @@ That's the entire extension. ~50 LOC.
 
 Click the toolbar icon → toggle **Dark Background**. State persists via `storage.local`.
 
-When disabled, the curtain is not injected and any existing curtain is removed immediately.
+When disabled, `content.js` injects a small override stylesheet that reverts the curtain. When re-enabled, the override is removed and the curtain reapplies on the next page load.
 
 ## Files
 
 | File | Role |
 |---|---|
 | `manifest.json` | MV2 WebExtension manifest |
-| `content.js` | Curtain inject/remove logic (the only meaningful code) |
-| `background.js` | Sets `enabled: true` on install |
+| `curtain.css` | The actual curtain — user-origin CSS, no `!important` |
+| `content.js` | Disabled-state override toggle (storage listener) |
+| `background.js` | Seeds `enabled: true` on first install only |
 | `popup.html` / `popup.js` | Toolbar popup with the on/off toggle |
-| `audit.html` | Self-test page — verifies curtain injection, dark background, and post-load removal |
+| `audit.html` | Self-test page |
 | `icons/` | 16 / 48 / 128 px PNG icons |
 | `anti-flashbang.xpi` | Packaged build |
 
@@ -54,30 +55,36 @@ When disabled, the curtain is not injected and any existing curtain is removed i
 | Permission | Why |
 |---|---|
 | `storage` | Persist the on/off toggle |
-| `<all_urls>` | Content script must run on every page — flash can happen anywhere |
+
+The `matches: ["<all_urls>"]` inside `content_scripts` provides the host access for the curtain — no separate `<all_urls>` host permission needed.
 
 Declares `data_collection_permissions: ["none"]`. No telemetry. No network calls. No remote code.
 
 ## How it works
 
-`content.js` runs at `document_start` with `all_frames: true` (iframes flash too).
-
-```js
-html { background-color: #1a1a1a !important }
-body { background-color: inherit  !important }
+```css
+/* curtain.css — injected at user origin via manifest content_scripts.css */
+html { background-color: #1a1a1a; }
+body { background-color: inherit; }
 ```
 
-The `body { inherit }` rule is the load-bearing trick. Without it, the parser would render the default white `<body>` background and the flash would still happen. With it, `<body>` adopts `<html>`'s dark until the real stylesheet replaces it.
+The cascade:
 
-On `window.load` the `<style id="anti-flashbang-curtain">` element is removed and the page renders as the author intended. `storage.onChanged` handles live toggling without a reload.
+- **Before author CSS loads:** UA defaults (transparent) lose to our user-origin rules → page paints dark.
+- **`<body>` parses:** body inherits html → still dark.
+- **Author CSS arrives:** author normal rules beat user normal rules → page renders exactly as the site intends.
+
+No `!important`, no removal logic, no DOM mutation. Just cascade physics.
+
+The `content.js` script is only there for the live-toggle case: when the user flips the popup to OFF, it injects a small override stylesheet that reverts our html/body bg. Flipping back ON removes the override.
 
 ## Audit
 
 Open `audit.html` directly in Firefox to verify behavior:
 
-- Curtain present at parse time
-- Computed `<html>` background is dark (R < 50)
-- Curtain removed ~100 ms after `load`
+- Computed `<html>` background is dark (R < 50) at parse time
+- Override style absent when extension is enabled
+- Manual checks for update-persistence and CSP-strict sites are listed on the page
 
 Note: Firefox does not expose `performance.getEntriesByType("navigation")` for `file://` URLs, so the timing block will be empty when opened that way. Not a bug.
 
@@ -85,9 +92,13 @@ Note: Firefox does not expose `performance.getEntriesByType("navigation")` for `
 
 ```bash
 zip -r anti-flashbang.xpi \
-    manifest.json content.js background.js \
+    manifest.json content.js background.js curtain.css \
     popup.html popup.js audit.html icons/
 ```
+
+## Known limitation
+
+When the extension is toggled **off** mid-session, new page loads still paint the dark curtain for one storage roundtrip (~1 frame) before `content.js` applies the override. The async `chrome.storage` API can't be read synchronously at `document_start`. Eliminating this fully would require dynamic `contentScripts.register()` from the background script — possible, but the added complexity isn't worth it for a sub-frame flash.
 
 ## License
 

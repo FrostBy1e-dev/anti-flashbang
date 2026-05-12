@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Anti-Flashbang Audit</title>
+  <style>
+    body { font-family: monospace; padding: 40px; max-width: 700px; margin: 0 auto; }
+    .pass { color: #0a0; } .fail { color: #c00; }
+    .metric { background: #222; padding: 12px; border-radius: 6px; margin: 8px 0; }
+    h2 { margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <h1>Anti-Flashbang Audit</h1>
+  <div class="metric" id="results">Measuring...</div>
+  <h2>Checks</h2>
+  <div id="checks"></div>
+  <h2>Timing</h2>
+  <div class="metric" id="timestamps"></div>
+
+  <script>
+    function $(id) { return document.getElementById(id); }
+
+    var hasCurtain = !!document.getElementById("anti-flashbang-curtain");
+    var bgColor = getComputedStyle(document.documentElement).backgroundColor;
+    var isDark = bgColor.match(/rgb\(\s*(\d+)/);
+    var isActuallyDark = isDark && parseInt(isDark[1]) < 50;
+
+    var entries = performance.getEntriesByType("navigation");
+    var nav = entries.length ? entries[0] : null;
+
+    var passes = [];
+    var checks = [];
+
+    checks.push({
+      label: "Curtain injected at document_start",
+      pass: hasCurtain,
+      detail: hasCurtain
+        ? "Style block present — injected before paint."
+        : "MISSING — extension not loaded or not enabled."
+    });
+    passes.push(hasCurtain);
+
+    checks.push({
+      label: "HTML background is dark",
+      pass: isActuallyDark,
+      detail: "Computed: " + bgColor + (isActuallyDark ? " (no white flash)" : " (WARNING: page starts white)")
+    });
+    passes.push(isActuallyDark);
+
+    if (nav) {
+      checks.push({
+        label: "Navigation timing available",
+        pass: true,
+        detail: "domComplete: " + nav.domComplete.toFixed(1) + "ms, loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms"
+      });
+    } else {
+      checks.push({
+        label: "Navigation timing",
+        pass: false,
+        detail: "Firefox doesn't expose navigation entries for file:// URLs — expected, not a bug."
+      });
+    }
+
+    var allPass = passes.every(Boolean);
+    $("results").innerHTML =
+      '<div style="font-size:18px;margin-bottom:8px;">' +
+      (allPass ? '<span class="pass">PASS</span>' : '<span class="fail">PARTIAL</span>') +
+      '</div>' +
+      (hasCurtain ? "Curtain is active. It will be removed when the page finishes loading." : "Curtain not found.");
+
+    $("checks").innerHTML = checks.map(function(c) {
+      return '<div style="margin:6px 0;padding:8px;border-left:4px solid ' + (c.pass ? '#0a0' : '#c00') + ';">' +
+        '<strong>' + (c.pass ? 'PASS' : 'FAIL') + '</strong> — ' + c.label + '<br>' +
+        '<small style="color:#888;">' + c.detail + '</small></div>';
+    }).join("");
+
+    $("timestamps").innerHTML = [
+      "timeOrigin: " + performance.timeOrigin,
+      "now: " + performance.now().toFixed(1) + "ms",
+      nav ? "domInteractive: " + nav.domInteractive.toFixed(1) + "ms" : "",
+      nav ? "domComplete: " + nav.domComplete.toFixed(1) + "ms" : "",
+      nav ? "loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms" : "",
+    ].filter(Boolean).join("<br>");
+
+    window.addEventListener("load", function() {
+      setTimeout(function() {
+        var gone = !document.getElementById("anti-flashbang-curtain");
+        var row = document.createElement("div");
+        row.style.cssText = "margin:12px 0;padding:8px;border-left:4px solid " + (gone ? "#0a0" : "#c00") + ";";
+        row.innerHTML = '<strong>' + (gone ? "PASS" : "FAIL") + '</strong> — Curtain removed after load<br>' +
+          '<small style="color:#888;">' + (gone ? "Curtain is gone. Page rendered normally after load." : "Curtain still present — check content.js load listener.") + '</small>';
+        $("checks").appendChild(row);
+      }, 100);
+    });
+  </script>
+</body>
+</html>

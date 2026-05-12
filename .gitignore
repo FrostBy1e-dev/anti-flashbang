@@ -1,0 +1,24 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# web-ext / build artifacts
+web-ext-artifacts/
+*.zip
+node_modules/
+
+# Local-only memory & secrets
+USER.md
+CLAUDE.md
+.env
+*.local
+
+# Logs
+*.log

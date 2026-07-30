@@ -87,6 +87,12 @@ function refreshPopup() {
     siteNote.textContent = state.note;
     siteNote.hidden = state.note === "";
 
+    // Retire the notice for good once the list is empty — otherwise the flag
+    // lingers in storage and the banner reappears weeks later if the user adds
+    // a new exclusion.
+    if (data.showV2Notice && disabledSites.length === 0) {
+      chrome.storage.local.set({ showV2Notice: false });
+    }
     v2Notice.hidden = !data.showV2Notice || disabledSites.length === 0;
 
     renderList(siteList, disabledSites, "No sites excluded", "disabledSites");

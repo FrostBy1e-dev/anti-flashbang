@@ -43,13 +43,18 @@ function scheduleLift() {
 // toolbar icon and title the context-menu entry for this tab.
 function reportState(active) {
   try {
-    chrome.runtime.sendMessage({
+    const sent = chrome.runtime.sendMessage({
       type: "af-state",
       host: location.hostname,
       active
     });
+    // During browser startup a content script can beat the background script's
+    // listener, which rejects with "receiving end does not exist". Swallow it —
+    // an unhandled rejection here would log on every tab at startup, and the
+    // badge is cosmetic.
+    if (sent && typeof sent.catch === "function") sent.catch(() => {});
   } catch (_) {
-    // Context invalidated (extension reloading) — the badge is cosmetic.
+    // Context invalidated (extension reloading).
   }
 }
 

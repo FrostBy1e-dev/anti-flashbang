@@ -4,14 +4,20 @@ const siteHostname = document.getElementById("siteHostname");
 const siteLabel = document.getElementById("siteLabel");
 const siteNote = document.getElementById("siteNote");
 const siteList = document.getElementById("siteList");
+const v2Notice = document.getElementById("v2Notice");
+const clearListBtn = document.getElementById("clearListBtn");
+const dismissNoticeBtn = document.getElementById("dismissNoticeBtn");
 
 let hostname = "";
 
-function isHostMatched(host, list) {
+// The list entry excluding `host`, or "" if none. Returns the entry itself so
+// an exact match can be told apart from a parent-domain match.
+function matchingEntry(host, list) {
   for (const entry of list) {
-    if (host === entry || host.endsWith("." + entry)) return true;
+    if (!entry) continue;
+    if (host === entry || host.endsWith("." + entry)) return entry;
   }
-  return false;
+  return "";
 }
 
 function renderList(container, hosts, emptyText, storageKey) {
@@ -32,6 +38,7 @@ function renderList(container, hosts, emptyText, storageKey) {
 
     const btn = document.createElement("button");
     btn.textContent = "×";
+    btn.title = "Remove from excluded sites";
     btn.addEventListener("click", () => {
       chrome.storage.local.get(storageKey, (data) => {
         const list = (data[storageKey] || []).filter((h) => h !== host);
@@ -45,21 +52,42 @@ function renderList(container, hosts, emptyText, storageKey) {
   }
 }
 
+// Decide the per-site control's state, and say WHY when it's unavailable.
+// Every disabled case here is one where flipping the checkbox would otherwise
+// be a silent no-op that snaps back.
+function siteControlState(enabled, disabledSites) {
+  if (hostname === "") {
+    return { on: false, usable: false, note: "No site here — open a normal web page to toggle." };
+  }
+  if (!enabled) {
+    return { on: false, usable: false, note: "Disabled globally — re-enable above to toggle per-site." };
+  }
+  const entry = matchingEntry(hostname, disabledSites);
+  if (entry && entry !== hostname) {
+    return {
+      on: false,
+      usable: false,
+      note: `Excluded via ${entry}. Remove that entry below to re-enable this subdomain.`
+    };
+  }
+  return { on: !entry, usable: true, note: "" };
+}
+
 function refreshPopup() {
-  chrome.storage.local.get(["enabled", "disabledSites"], (data) => {
+  chrome.storage.local.get(["enabled", "disabledSites", "showV2Notice"], (data) => {
     const enabled = data.enabled !== false;
     const disabledSites = data.disabledSites || [];
 
     globalToggle.checked = enabled;
 
-    const hasHostname = hostname !== "";
-    const siteDisabled = hasHostname && isHostMatched(hostname, disabledSites);
+    const state = siteControlState(enabled, disabledSites);
+    siteToggle.checked = state.on;
+    siteToggle.disabled = !state.usable;
+    siteLabel.style.opacity = state.usable ? "1" : "0.5";
+    siteNote.textContent = state.note;
+    siteNote.hidden = state.note === "";
 
-    siteToggle.disabled = !enabled || !hasHostname;
-    siteToggle.checked = hasHostname && !siteDisabled;
-    siteLabel.style.opacity = (enabled && hasHostname) ? "1" : "0.5";
-
-    siteNote.hidden = enabled;
+    v2Notice.hidden = !data.showV2Notice || disabledSites.length === 0;
 
     renderList(siteList, disabledSites, "No sites excluded", "disabledSites");
   });
@@ -81,8 +109,14 @@ globalToggle.addEventListener("change", () => {
 
 siteToggle.addEventListener("change", () => {
   if (hostname === "") return;
-  chrome.storage.local.get("disabledSites", (data) => {
+  chrome.storage.local.get(["enabled", "disabledSites"], (data) => {
+    const enabled = data.enabled !== false;
     let disabled = data.disabledSites || [];
+    // Re-check: the state could have changed between render and click.
+    if (!siteControlState(enabled, disabled).usable) {
+      refreshPopup();
+      return;
+    }
     if (siteToggle.checked) {
       disabled = disabled.filter((h) => h !== hostname);
     } else if (!disabled.includes(hostname)) {
@@ -92,8 +126,17 @@ siteToggle.addEventListener("change", () => {
   });
 });
 
-chrome.storage.onChanged.addListener((changes) => {
-  if (changes.enabled || changes.disabledSites) {
+clearListBtn.addEventListener("click", () => {
+  chrome.storage.local.set({ disabledSites: [], showV2Notice: false });
+});
+
+dismissNoticeBtn.addEventListener("click", () => {
+  chrome.storage.local.set({ showV2Notice: false });
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  if (changes.enabled || changes.disabledSites || changes.showV2Notice) {
     refreshPopup();
   }
 });

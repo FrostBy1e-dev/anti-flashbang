@@ -6,23 +6,32 @@
 const LIFTED_CLASS = "anti-flashbang-lifted";
 const SAFETY_TIMEOUT_MS = 3000; // lift even if DOMContentLoaded never fires
 
+let safetyTimer = null;
+
 function lift() {
+  if (safetyTimer !== null) {
+    clearTimeout(safetyTimer);
+    safetyTimer = null;
+  }
   document.documentElement.classList.add(LIFTED_CLASS);
 }
 
+// Armed synchronously at document_start, BEFORE any async work. If the storage
+// read below never resolves — an extension reload/update mid-load invalidates
+// this script's context and the callback is dropped — the curtain still lifts.
+// Nothing after this point can leave the page covered indefinitely.
+safetyTimer = setTimeout(lift, SAFETY_TIMEOUT_MS);
+
 function isHostMatched(hostname, list) {
   for (const entry of list) {
+    if (!entry) continue;
     if (hostname === entry || hostname.endsWith("." + entry)) return true;
   }
   return false;
 }
 
 function scheduleLift() {
-  const safety = setTimeout(lift, SAFETY_TIMEOUT_MS);
-  const done = () => {
-    clearTimeout(safety);
-    requestAnimationFrame(lift);
-  };
+  const done = () => requestAnimationFrame(lift); // align to a paint boundary
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", done, { once: true });
   } else {
@@ -30,12 +39,31 @@ function scheduleLift() {
   }
 }
 
-// Decide once at document_start.
-chrome.storage.local.get(["enabled", "disabledSites"], (data) => {
+// Tell the background script what this tab's state is, so it can badge the
+// toolbar icon and title the context-menu entry for this tab.
+function reportState(active) {
+  try {
+    chrome.runtime.sendMessage({
+      type: "af-state",
+      host: location.hostname,
+      active
+    });
+  } catch (_) {
+    // Context invalidated (extension reloading) — the badge is cosmetic.
+  }
+}
+
+function resolveState(data) {
   const enabled = data.enabled !== false;
   const disabledSites = data.disabledSites || [];
-  const disabled = !enabled || isHostMatched(location.hostname, disabledSites);
-  if (disabled) {
+  return !(!enabled || isHostMatched(location.hostname, disabledSites));
+}
+
+// Decide once at document_start.
+chrome.storage.local.get(["enabled", "disabledSites"], (data) => {
+  const active = resolveState(data);
+  reportState(active);
+  if (!active) {
     lift(); // hide the curtain right away on opted-out sites
     return;
   }
@@ -45,11 +73,12 @@ chrome.storage.local.get(["enabled", "disabledSites"], (data) => {
 // Live toggle: if the user disables this site / turns the extension off while
 // the curtain is still up (slow page), lift now. One-directional — never
 // re-curtain an already-loaded page (a new curtain applies on next navigation).
-chrome.storage.onChanged.addListener((changes) => {
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
   if (!changes.enabled && !changes.disabledSites) return;
   chrome.storage.local.get(["enabled", "disabledSites"], (data) => {
-    const enabled = data.enabled !== false;
-    const disabledSites = data.disabledSites || [];
-    if (!enabled || isHostMatched(location.hostname, disabledSites)) lift();
+    const active = resolveState(data);
+    reportState(active);
+    if (!active) lift();
   });
 });

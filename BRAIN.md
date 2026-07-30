@@ -2,90 +2,109 @@
 
 ## Current state
 
-**v1.5 — Transient Opaque Curtain.** Complete re-architecture after user clarified intent: "act like a curtain — dark while loading, real page when loaded. that's it." The whole permanent-dark-paint model (v1.0–v1.4) was the wrong shape; it darkened article backgrounds *indefinitely*, which is the bug the user reported.
+**v2.0 — Transient Opaque Curtain + review response.** Built on branch `v2-review-response`.
 
-**v1.2.1 shipped to AMO**: https://addons.mozilla.org/en-US/firefox/addon/anti-flashbang/
-**v1.3 / v1.4 — local only, never submitted. Superseded by v1.5.**
-**v1.5 — built, validated, packed (`anti-flashbang.xpi`, 11 files, 19087 bytes), and manually verified working in Firefox (2026-06-02). Articles no longer stay dark — curtain lifts on load. Ready for AMO submit.**
+**AMO live version: 1.2.1** (published 2026-05-22) — still the permanent-dark-paint model.
+**v1.5** (the fix) was verified 2026-06-02 and then sat uncommitted for ~2 months. Committed to
+`main` as `bbf30d0` on 2026-07-31. **v2.0 supersedes it — v1.5 was never submitted.**
 
-### How v1.5 works (much simpler than everything before)
-- `curtain.css` (declarative, user-origin): an **opaque `html::before` overlay** (`#1a1a1a`, `position:fixed`, full viewport, `z-index:2147483647`, `pointer-events:none`) covers the entire page at first paint. Because it's an opaque cover (not a background-color), there is **no dark-on-dark text** — you see solid dark, period. A `.anti-flashbang-lifted` class on `<html>` hides it (`display:none!important`). `@media print` hides it too.
-- `content.js` (~50 lines): adds `.anti-flashbang-lifted` at `DOMContentLoaded`, or a `SAFETY_TIMEOUT_MS = 3000` ceiling — whichever fires first (`requestAnimationFrame` wrap to avoid a reveal flash). On disabled sites / global-off, lifts immediately. `storage.onChanged` listener lifts (one-directional) if the site gets disabled mid-load.
-- `background.js` (~10 lines): install seed `{enabled, disabledSites}` + update migration (drops obsolete `forcedSites`). **No dynamic registration anymore.**
-- `manifest.json`: `version 1.5`, `permissions: ["storage"]` only (dropped `<all_urls>` — declarative content_scripts don't need it), `all_frames: false` (top frame only — avoids dark boxes over slow iframes).
-- `popup.*`: global "Loading curtain" toggle + per-site exclude toggle + excluded list. Force-curtain UI and all `forcedSites`/mutex logic **removed**.
+### Why v2.0 exists
 
-Storage shape simplified back to `{ enabled, disabledSites }`.
+A 4-star AMO review (2026-07-26) complained about *"a lot of sites that need the default background
+to be white."* That is exactly the v1.0–v1.4 permanent-darkening bug, already fixed in v1.5 but
+unshipped. The review also asked for opt-in mode and an on/off toggle on the icon.
+
+v2.0 = the unshipped fix + the icon controls + a migration path for users whose exclusion lists were
+built to work around the old bug.
+
+### How the curtain works (unchanged from v1.5)
+
+- `curtain.css` (declarative, user-origin): opaque `html::before` overlay (`#1a1a1a`,
+  `position:fixed`, full viewport, `z-index:2147483647`, `pointer-events:none`) covers the page at
+  first paint. Opaque cover, not a background-color — so there is **no dark-on-dark text**.
+  `.anti-flashbang-lifted` on `<html>` hides it. `@media print` hides it too.
+- `content.js`: lifts at `DOMContentLoaded` or `SAFETY_TIMEOUT_MS = 3000`, whichever first
+  (`requestAnimationFrame` wrapped). Lifts immediately on disabled sites / global-off.
+  `storage.onChanged` lifts one-directionally if the site is disabled mid-load.
+- `manifest.json`: MV2, `all_frames: false` (top frame only — avoids dark boxes over slow iframes).
+- Storage shape: `{ enabled, disabledSites, showV2Notice }`.
+
+### New in v2.0
+
+- **Safety timer armed at `document_start`**, before the storage read — was previously armed inside
+  the storage callback, so the 3s ceiling was really 3s + a roundtrip, and a dropped callback
+  (extension reload mid-load) meant no timer at all. See FAILURES.
+- **Per-tab toolbar badge.** Icon shows `OFF` where the curtain isn't active. Content script reports
+  `{host, active}` via `runtime.sendMessage`; background badges by `sender.tab.id`.
+  **No `tabs` permission** — that would trigger a scary permission prompt for every existing user.
+- **Right-click icon → toggle this site.** `browser.menus` with `contexts: ["browser_action"]`,
+  retitled per-tab via `onShown` + `refresh()`. Costs the `menus` permission.
+- **Upgrade notice.** `onInstalled` with `previousVersion` major < 2 and a non-empty
+  `disabledSites` sets `showV2Notice`. Popup renders a banner with **Clear list** / **Keep it**.
+  Never clears automatically.
+- **Silent-no-op controls fixed.** Popup per-site checkbox and the new menu entry now compute
+  `{on, usable, note}` and render *why* they're disabled instead of snapping back.
+- **`audit.html` is context-aware** (web page vs extension page) and no longer reports a false FAIL
+  for the half it can't test. Dropped from the shipped XPI.
+
+### Permissions
+
+`["storage", "menus"]`. No `<all_urls>`, no `tabs`.
 
 ### The accepted trade-off (recorded so we don't relitigate)
-A curtain that lifts on load only covers the **loading phase**. A loaded white page is still white afterward. So v1.5 kills the blank-white-frame flash during navigation/reload (incl. Auto-Discard-reloaded Gmail) but does NOT darken an *already-loaded* light tab. Permanent protection = permanent dark = breaks light sites = the thing we removed. Can't have both. User accepted this explicitly.
 
-### What got deleted vs v1.4
-Kinetic curtain, the `filter: invert(1) hue-rotate(180deg)` Filter+ trick, `forcedSites` (storage key + popup UI + mutex), and the entire `contentScripts.register()` dynamic-registration controller in background.js. End state is simpler than any build since v1.1.
+A curtain that lifts on load only covers the **loading phase**. A loaded white page is still white
+afterward. v2.0 kills the blank-white-frame flash during navigation/reload but does NOT darken an
+*already-loaded* light tab. Permanent protection = permanent dark = breaks light sites = the thing
+we removed. User accepted this explicitly.
 
-## Superseded — v1.4 (filter-based kinetic, local only)
+### Deferred (decided 2026-07-31, not dropped)
 
-- **Two-tier kinetic curtain.** Splits into `BG_KINETIC_CSS` (synchronous, visually neutral race-window protection) and `FILTER_KINETIC_CSS` (filter-based, applied only on forced sites). Replaces the v1.3 single-tier kinetic.
-- **CSS Filter+ for readability.** `filter: invert(1) hue-rotate(180deg)` on html inverts lightness while preserving hue. Light bg becomes dark, dark text becomes light, brand colors stay correct. Counter-rotate on img/video/picture/canvas/iframe/svg.
-- **`injectKinetic(css)` accepts a CSS argument** and either creates the style element or atomically replaces its textContent. Lets us upgrade from bg-only to filter without removing+re-adding the element (which would cause a paint blink).
-- Solves the v1.3 dark-on-dark text issue on Skilljar/Gmail-class light-themed sites.
+**Opt-in / allowlist mode** — the review asked for it, but v2.0 removes the pain that motivated it
+(there are no longer "sites that need white" to exclude). Re-measure demand after 2.0 ships. If
+built: a single `mode` key selecting which list is consulted — **not** two live lists with a mutex.
+That was `forcedSites`, deleted in v1.5 for good reason.
 
-### v1.4 audit fix (caught in self-audit)
+## Known limitations (v2.0)
 
-- Original v1.4 plan was single-tier (always inject filter kinetic). Self-audit caught that this would briefly apply the filter to non-forced sites during the storage-read window — inverting images, shifting stacking context, etc. Fixed by splitting into two-tier model.
-- Filter math doc was wrong (said "brand colors hue-rotated"). Actual behavior is lightness inverted, hue preserved. Corrected in PLAN_v2.md and audit.html.
+- **Only the loading phase is covered.** Loaded light pages stay light; tabbing to an already-loaded
+  light tab gets no curtain (no load event). Accepted ceiling.
+- **Excluded sites show ~1 frame** of curtain before async `storage.local` resolves. Only affects
+  sites the user explicitly opted out of.
+- **Curtain lifts at `DOMContentLoaded`**, so late-loading images may pop in after the reveal.
+- **`html::before` fixed overlay** won't fill the viewport if a page puts `transform`/`filter`/
+  `perspective` on `<html>` itself (changes the fixed containing block). Rare.
+- **Subdomains covered by a parent exclusion can't be individually re-enabled** — the UI now says so
+  instead of failing silently. Fixing it properly needs an override list; deliberately not built.
 
-## New in v1.3 (carried into v1.4)
+## Next
 
-- **Kinetic curtain mechanism.** Author-origin `!important` `<style>` injected by `content.js` at document_start. Beats inline author CSS.
-- **`forcedSites` storage key.** Per-site opt-in list managed via popup.
-- **Mutex between disabled and forced.** A site can be one or the other, never both. Enforced at UI (grayed checkbox) and handler level (toggle clears the opposing list).
-- **Unconditional inject + conditional remove pattern.** Kinetic injected synchronously at document_start before any storage read — eliminates async-storage race for the kinetic layer.
+1. **Manual Firefox verification of v2.0** — checklist in `audit.html`. Not yet run.
+2. **Submit to AMO.** Package is `anti-flashbang.xpi`, lints clean (0/0/0).
+3. Reply to the AMO review once 2.0 is live.
+4. Merge `v2-review-response` → `main`.
 
-### v1.3 audit fix (carried into v1.4)
+Later / unscheduled:
 
-- `content.js` onChanged listener calls `removeKinetic()` in the disabled branch. Without this, a user adding the current site to `disabledSites` mid-load would leave the kinetic `!important` curtain in DOM, defeating the override.
-
-## Bugs fixed in v1.2.1
-
-- **Refresh flash regression:** v1.2's dynamic curtain caused a white flash on every page refresh. Fixed by restoring declarative `content_scripts.css` and using dynamic registration only for the override layer.
-
-## Previous fixes (v1.2)
-
-- Per-site exclusion list via popup. Match scope: hostname + subdomains.
-- **#2 (deferred from v1.1):** Disabled-state flash eliminated (dynamic registration gates injection). Re-diagnosed in v1.2.1 — the elimination was at the cost of first-paint reliability.
-
-## Previous fixes (v1.1)
-
-- **#1** `onInstalled` reset preference on every update → gated on `reason === "install"`.
-- **#3** Strict page CSP blocked `<style>` injection → moved to `content_scripts.css` (user origin, bypasses CSP).
-- **#4** Redundant `<all_urls>` in `permissions` → removed (re-added in v1.2 for dynamic registration).
-- **#7** Duplicate CSS string → single `curtain.css` file.
-
-## Audit corrections (v1.2 post-plan)
-
-- **CRITICAL:** content.js applied override on excluded sites at load time where curtain was never injected → fixed by reacting only to `onChanged`.
-- **CRITICAL (residual):** override could fire on excluded pages when global toggle changed mid-session (page never had curtain) → `pageHasCurtain` flag gate. Removed in v1.2.1 (curtain always present, gate redundant).
-- **HIGH:** Empty hostname pushed into disabledSites on file:///about: pages → per-site toggle disabled when hostname empty + handler guard.
-- **LOW:** innerHTML hygiene → DOM construction; busy-wait → promise chain.
-
-## Known limitations (v1.5)
-
-- **Only the loading phase is covered.** Loaded light pages stay light; tabbing to an already-loaded light tab gets no curtain (no load event). Accepted ceiling — see trade-off note above.
-- **Excluded sites show ~1 frame** of curtain before async `storage.local` resolves and `content.js` lifts. Only affects sites the user explicitly opted out of. Acceptable.
-- **Curtain lifts at `DOMContentLoaded`**, so late-loading images may pop in after the reveal. Expected (structure-ready timing, not full load).
-- **`html::before` fixed overlay** won't fill the viewport if a page puts `transform`/`filter`/`perspective` on `<html>` itself (changes the fixed containing block). Rare. Overlay then sizes to html's box.
-- **CSP-strict sites are fine** now — the curtain is user-origin declarative CSS + a className write, neither blocked by `style-src`. (This was the v1.0–v1.4 kinetic ceiling; the opaque-overlay approach sidesteps it entirely.)
-
-## Next (if/when picked back up)
-
-- Submit v1.5 to AMO once manual Firefox test passes.
 - MV3 migration: `background.scripts` → `background.service_worker`.
-- Configurable curtain color (default `#1a1a1a`) + configurable `SAFETY_TIMEOUT_MS`.
-- Optional: lift on first-contentful-paint instead of DOMContentLoaded (snappier reveal).
-- Replace committed `.xpi` with CI-built release artifact.
-- Optional Playwright test harness for automated first-paint/lift assertions (deferred — Simplicity First on a tiny extension).
+- Configurable curtain color + `SAFETY_TIMEOUT_MS`.
+- Lift on first-contentful-paint instead of `DOMContentLoaded` (snappier reveal).
+- Replace committed `.xpi` with a CI-built release artifact.
 
 ## Blockers
 
-None.
+None. Waiting on manual verification before submit.
+
+## History (compressed)
+
+- **v1.5** — rebuilt as transient opaque overlay. Deleted kinetic curtain, filter-invert,
+  `forcedSites`, and dynamic registration. Verified 2026-06-02, never submitted.
+- **v1.4** — two-tier kinetic + `filter: invert(1) hue-rotate(180deg)` on forced sites. Local only.
+- **v1.3** — kinetic curtain (author-origin `!important`, removed at load) + `forcedSites`. Local only.
+- **v1.2.1** — restored declarative curtain after v1.2's dynamic registration caused a white flash on
+  every refresh. **This is what's on AMO.**
+- **v1.2** — per-site exclusion via dynamic `contentScripts.register()`.
+- **v1.1** — user-origin CSS injection; fixed bugs #1, #3, #4, #7.
+- **v1.0** — initial. JS-injected `<style>`, blocked by strict CSP.
+
+Full failure detail in FAILURES.md; technique notes in LEARNING.md.

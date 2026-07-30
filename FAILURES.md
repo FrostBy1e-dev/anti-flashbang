@@ -1,5 +1,57 @@
 # FAILURES.md — Anti-Flashbang
 
+## PROCESS — verified fix sat unshipped for two months while the bug stayed live
+
+The worst failure in this project isn't code. v1.5 fixed the permanent-darkening bug, was packed,
+and was manually verified in Firefox on 2026-06-02. It was then left **uncommitted in a dirty
+working tree** and never submitted. AMO stayed on v1.2.1 (published 2026-05-22).
+
+On 2026-07-26 a user left a 4-star review whose only complaint — *"a lot of sites that need the
+default background to be white"* — was precisely the bug that had been fixed and sitting on disk for
+seven weeks. They also had to build an exclusion list to work around it, which the v2.0 migration
+now has to clean up after.
+
+Two compounding mistakes: (1) work considered "done" at the point of local verification rather than
+at the point of release, and (2) four versions of work surviving only as unstaged changes, one
+`git checkout .` from total loss.
+
+Rule: **"verified" is not "shipped."** A fix that users can't install has not fixed anything. Commit
+at verification time, and treat the release step as part of the task, not as follow-up.
+
+## v1.5 — safety timeout armed inside the async callback it was meant to protect
+
+`content.js` called `scheduleLift()` — which set the `SAFETY_TIMEOUT_MS` timer — from *inside* the
+`chrome.storage.local.get` callback. So the advertised 3-second ceiling was actually 3 seconds plus
+a storage roundtrip, and more seriously: if the callback never fired (an extension reload or update
+mid-load invalidates the content script's context and drops pending callbacks), no timer was ever
+armed and the opaque curtain could stay up over the page.
+
+The failsafe was installed by the code path it existed to protect. Fixed in v2.0 by arming the timer
+synchronously at `document_start` before any async call, with `lift()` clearing it.
+
+## v1.5 — popup checkbox was a silent no-op for subdomains excluded via a parent
+
+With `disabledSites = ["example.com"]` on `sub.example.com`, `isHostMatched` suffix-matched, so the
+"Enable on this site" checkbox rendered unchecked. Clicking it ran
+`disabled.filter(h => h !== "sub.example.com")` against a list containing only `"example.com"` — no
+change, `storage.set` still fired `onChanged`, `refreshPopup()` re-rendered, and the checkbox snapped
+back. No error, no explanation, control simply refused to stay clicked.
+
+Fixed in v2.0 by computing an explicit `{ on, usable, note }` state: the control is disabled and
+renders *why* ("Excluded via example.com. Remove that entry below to re-enable this subdomain.").
+
+The same defect was then written fresh into the new v2.0 icon context menu — "Enable on this site"
+would have done nothing while the extension was globally off — and was caught during implementation
+before it shipped. Same shape, same fix.
+
+## v1.5 — TOOLS.md repack command omitted `curtain.css`
+
+The documented `zip` command in TOOLS.md listed `manifest.json content.js background.js popup.html
+popup.js audit.html icons/` — no `curtain.css`. Following it produces an XPI that installs fine,
+throws no errors, and does absolutely nothing, because the curtain *is* that file. The README's
+command was correct and the committed `.xpi` was correct, so it survived unnoticed. Fixed in v2.0,
+with the "must include curtain.css" reason written next to it.
+
 ## v1.0 — `chrome.runtime.onInstalled` reset preference on every update
 
 `background.js` called `chrome.storage.local.set({ enabled: true })` from within `onInstalled` without checking `details.reason`. The listener fires for `install`, `update`, `browser_update`, and `shared_module_update` — so every auto-update or reinstall silently flipped a disabled toggle back to enabled. Fixed in v1.1 by gating on `details.reason === "install"`.

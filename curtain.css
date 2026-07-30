@@ -1,2 +1,26 @@
-html { background-color: #1a1a1a; }
-body { background-color: inherit; }
+/* Anti-Flashbang — transient opaque curtain.
+   An opaque overlay covers the whole viewport at first paint, hiding the
+   page (and any white flash) during load. content.js adds the
+   .anti-flashbang-lifted class at DOMContentLoaded (or a safety timeout),
+   which hides the overlay and reveals the page in its real colors.
+   Injected at user-stylesheet origin via manifest content_scripts.css. */
+
+html::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #1a1a1a;
+  z-index: 2147483647;
+  pointer-events: none; /* defensive: a stuck curtain can never trap clicks */
+}
+
+html.anti-flashbang-lifted::before {
+  display: none !important;
+}
+
+@media print {
+  html::before { display: none !important; } /* never print the curtain */
+}

@@ -4,40 +4,73 @@
   <meta charset="utf-8">
   <title>Anti-Flashbang Audit</title>
   <style>
-    body { font-family: monospace; padding: 40px; max-width: 700px; margin: 0 auto; color: #ddd; }
-    .pass { color: #4a9; } .fail { color: #c44; }
+    body { font-family: monospace; padding: 40px; max-width: 700px; margin: 0 auto; color: #ddd; background: #181818; }
+    .pass { color: #4a9; } .fail { color: #c44; } .info { color: #c9a227; }
     .metric { background: #222; padding: 12px; border-radius: 6px; margin: 8px 0; }
     h1, h2 { color: #eee; }
     h2 { margin-top: 32px; }
+    code { color: #9cf; }
   </style>
 </head>
 <body>
-  <h1>Anti-Flashbang Audit</h1>
+  <h1>Anti-Flashbang Audit — v1.5</h1>
   <div class="metric" id="results">Measuring...</div>
   <h2>Checks</h2>
   <div id="checks"></div>
+  <h2>Storage</h2>
+  <div class="metric" id="storageCheck">Checking...</div>
   <h2>Timing</h2>
   <div class="metric" id="timestamps"></div>
   <h2>Manual checks</h2>
   <div class="metric">
-    <strong>Update persistence (bug #1):</strong> toggle the extension off via the popup,
-    then reinstall or update the .xpi. After reinstall, open the popup — toggle should
-    still be OFF. If it flipped back to ON, background.js is resetting on update.
+    <strong>1. Transient curtain (the core behavior):</strong> open any light site
+    (e.g. a Wikipedia article). At first paint you should see a solid dark overlay
+    covering the whole page. A beat after the page is ready it lifts, and the page
+    renders in its <em>real</em> colors. The article must NOT stay dark — if it does,
+    the lift failed.
     <br><br>
-    <strong>CSP-strict sites (bug #3):</strong> open <code>https://github.com</code> or
-    a banking site with <code>style-src 'self'</code>. With curtain.css declared via
-    <code>content_scripts.css</code>, the dark background should still apply
-    (user-origin CSS bypasses page CSP).
+    <strong>2. Reload a heavy page:</strong> the curtain holds through load and lifts
+    at <code>DOMContentLoaded</code>. Late images may pop in after the reveal — expected
+    (we lift on structure-ready, not full load).
+    <br><br>
+    <strong>3. Safety timeout:</strong> throttle the network (DevTools → slow 3G) or
+    open a page with a never-finishing resource. The curtain must lift on its own at
+    the <code>SAFETY_TIMEOUT_MS</code> (3s) ceiling — it can never stick forever.
+    <br><br>
+    <strong>4. Disabled site:</strong> add this site to the excluded list via the popup,
+    reload. At most ~1 frame of curtain (while async storage resolves) then no held
+    overlay. Acceptable trade-off — only affects sites you explicitly opted out of.
+    <br><br>
+    <strong>5. Global off:</strong> turn the "Loading curtain" toggle off — no curtain
+    on any site. Per-site checkbox grays out.
+    <br><br>
+    <strong>6. iframe-heavy page:</strong> a news site with embeds/ads should NOT show
+    dark boxes over its iframes — the curtain is top-frame only
+    (<code>all_frames: false</code>).
+    <br><br>
+    <strong>7. CSP-strict site:</strong> open <code>https://github.com</code>. The
+    curtain still applies — it's user-origin declarative CSS + a className toggle,
+    neither of which is blocked by <code>style-src</code> CSP.
+    <br><br>
+    <strong>8. Subdomain coverage:</strong> add an apex domain (e.g.
+    <code>example.com</code>) to the excluded list and visit <code>sub.example.com</code>
+    — the subdomain is excluded too. Sibling domains at different depths
+    (<code>raw.githubusercontent.com</code> vs <code>github.com</code>) are NOT matched.
+    <br><br>
+    <strong>9. Update persistence:</strong> toggle off, then reload/update the add-on.
+    The toggle and excluded list survive (background.js only seeds on
+    <code>reason === "install"</code>).
   </div>
 
   <script>
     function $(id) { return document.getElementById(id); }
 
-    var bgColor = getComputedStyle(document.documentElement).backgroundColor;
-    var isDark = bgColor.match(/rgb\(\s*(\d+)/);
-    var isActuallyDark = isDark && parseInt(isDark[1]) < 50;
-
-    var hasOverride = !!document.getElementById("anti-flashbang-override");
+    var html = document.documentElement;
+    var beforeStyle = getComputedStyle(html, "::before");
+    var beforeBg = beforeStyle.backgroundColor;
+    var beforeZ = beforeStyle.zIndex;
+    var hasCurtainRule = !!beforeBg.match(/rgb\(\s*26\s*,\s*26\s*,\s*26/); // #1a1a1a
+    var isLifted = html.classList.contains("anti-flashbang-lifted");
 
     var entries = performance.getEntriesByType("navigation");
     var nav = entries.length ? entries[0] : null;
@@ -46,27 +79,30 @@
     var passes = [];
 
     checks.push({
-      label: "HTML background is dark at parse time",
-      pass: isActuallyDark,
-      detail: "Computed: " + bgColor + (isActuallyDark
-        ? " — user-origin curtain.css applied before paint."
-        : " — WARNING: page starts white. Extension may not be loaded.")
+      label: "Curtain overlay rule present (html::before #1a1a1a)",
+      pass: hasCurtainRule,
+      detail: "::before background: " + beforeBg + ", z-index: " + beforeZ +
+        (hasCurtainRule
+          ? " — user-origin curtain.css applied."
+          : " — WARNING: overlay rule not found. On file:// the content script does not inject; load as a temporary add-on and test on a real http(s) page.")
     });
-    passes.push(isActuallyDark);
+    passes.push(hasCurtainRule);
 
     checks.push({
-      label: "No override style present (extension enabled)",
-      pass: !hasOverride,
-      detail: hasOverride
-        ? "Override style detected — extension is currently DISABLED via toggle."
-        : "No override — extension is enabled (or storage not yet read)."
+      label: "Curtain lift state",
+      pass: true,
+      detail: isLifted
+        ? "html has .anti-flashbang-lifted — curtain has lifted (page is ready, or this is a disabled site)."
+        : "html lacks .anti-flashbang-lifted — curtain is still up (page loading) or content.js hasn't run yet."
     });
 
     if (nav) {
       checks.push({
         label: "Navigation timing available",
         pass: true,
-        detail: "domComplete: " + nav.domComplete.toFixed(1) + "ms, loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms"
+        detail: "domInteractive: " + nav.domInteractive.toFixed(1) +
+          "ms, domComplete: " + nav.domComplete.toFixed(1) +
+          "ms, loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms"
       });
     } else {
       checks.push({
@@ -79,9 +115,9 @@
     var allPass = passes.every(Boolean);
     $("results").innerHTML =
       '<div style="font-size:18px;margin-bottom:8px;">' +
-      (allPass ? '<span class="pass">PASS</span>' : '<span class="fail">PARTIAL</span>') +
+      (allPass ? '<span class="pass">PASS</span>' : '<span class="info">PARTIAL</span>') +
       '</div>' +
-      "Curtain CSS injected at user-origin via manifest. Will naturally cede to author CSS post-load.";
+      "Opaque overlay covers the page during load; content.js lifts it at DOMContentLoaded (or a 3s safety timeout). No permanent dark layer.";
 
     $("checks").innerHTML = checks.map(function(c) {
       return '<div style="margin:6px 0;padding:8px;border-left:4px solid ' + (c.pass ? '#4a9' : '#c44') + ';">' +
@@ -89,29 +125,41 @@
         '<small style="color:#888;">' + c.detail + '</small></div>';
     }).join("");
 
+    try {
+      chrome.storage.local.get(["enabled", "disabledSites", "forcedSites"], function(data) {
+        var disabledOk = Array.isArray(data.disabledSites);
+        var noForced = !("forcedSites" in data) || data.forcedSites === undefined;
+        var ok = disabledOk && noForced;
+        $("storageCheck").innerHTML =
+          '<span class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') + '</span>' +
+          ' &mdash; enabled: ' + JSON.stringify(data.enabled) +
+          '<br>disabledSites: ' +
+          (disabledOk ? 'array (' + data.disabledSites.length + ' entries)' : JSON.stringify(data.disabledSites)) +
+          '<br>forcedSites: ' + (noForced ? 'absent (correctly removed in v1.5)' : JSON.stringify(data.forcedSites) + ' — stale key, should have been migrated out');
+      });
+    } catch (e) {
+      $("storageCheck").innerHTML =
+        '<span class="info">INFO</span> &mdash; chrome.storage unavailable from file:// — load as a temporary add-on and open this from an http(s) context instead.';
+    }
+
     $("timestamps").innerHTML = [
       "timeOrigin: " + performance.timeOrigin,
       "now: " + performance.now().toFixed(1) + "ms",
       nav ? "domInteractive: " + nav.domInteractive.toFixed(1) + "ms" : "",
       nav ? "domComplete: " + nav.domComplete.toFixed(1) + "ms" : "",
-      nav ? "loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms" : "",
+      nav ? "loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms" : ""
     ].filter(Boolean).join("<br>");
 
     window.addEventListener("load", function() {
       setTimeout(function() {
-        var bgAfterLoad = getComputedStyle(document.documentElement).backgroundColor;
-        var stillDark = bgAfterLoad.match(/rgb\(\s*(\d+)/);
-        var stillDarkVal = stillDark && parseInt(stillDark[1]) < 50;
+        var liftedNow = document.documentElement.classList.contains("anti-flashbang-lifted");
         var row = document.createElement("div");
-        // audit.html has no author CSS for html bg, so it SHOULD stay dark post-load.
-        // On a real page with author bg, the curtain naturally cedes to author CSS.
-        row.style.cssText = "margin:12px 0;padding:8px;border-left:4px solid #4a9;";
-        row.innerHTML = '<strong>INFO</strong> &mdash; Post-load html bg<br>' +
-          '<small style="color:#888;">Computed after load: ' + bgAfterLoad +
-          '. On audit.html (no author bg set) the dark stays — expected. ' +
-          'On real pages, author CSS naturally overrides because curtain is user-origin without !important.</small>';
+        row.style.cssText = "margin:12px 0;padding:8px;border-left:4px solid " + (liftedNow ? "#4a9" : "#c44") + ";";
+        row.innerHTML = '<strong>' + (liftedNow ? 'PASS' : 'FAIL') + '</strong> &mdash; Curtain lifted after load<br>' +
+          '<small style="color:#888;">.anti-flashbang-lifted ' + (liftedNow ? 'present' : 'MISSING') +
+          ' shortly after load — the overlay must be gone by now so the page shows its real colors.</small>';
         $("checks").appendChild(row);
-      }, 100);
+      }, 200);
     });
   </script>
 </body>

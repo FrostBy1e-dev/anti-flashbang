@@ -1,20 +1,39 @@
 # Anti-Flashbang
 
-Firefox extension that kills the white-flash on page load.
+Firefox extension that kills the white-flash on page load with a transient dark curtain.
 
-Dark background only. No per-element inversion. No broken pages.
+No permanent dark mode. No per-element inversion. No broken pages.
 
 ## What it does
 
-Most pages load with a white `<html>` background until their own CSS arrives. On a dark setup at night, that's a flashbang. Dark Reader–style extensions fix it by inverting everything, which mangles images, breaks already-dark sites, and tanks performance.
+Most pages load with a white `<html>` background until their own CSS arrives. On a dark setup at night, that blank white frame is a flashbang. Dark Reader–style extensions fix it by inverting everything permanently, which mangles images, breaks already-dark sites, and tanks performance.
 
-This extension takes the minimum-viable approach:
+This extension acts like a literal curtain:
 
-1. Declare `curtain.css` as a `content_scripts.css` entry in the manifest. The browser injects it at user-stylesheet origin at `document_start`, before any paint.
-2. The CSS sets `<html>` to `#1a1a1a` and makes `<body>` inherit, so the parser doesn't snap back to white when `<body>` opens.
-3. The rules carry no `!important`. Once the page's own author CSS arrives, it naturally overrides the curtain — no DOM mutation, no removal listener.
+1. At first paint, an **opaque dark overlay** (`html::before`, `#1a1a1a`, top z-index) covers the whole viewport — you see solid dark, never the white flash, and never dark-on-dark text (the overlay hides the page entirely while it loads).
+2. When the page is ready (`DOMContentLoaded`, or a 3-second safety timeout — whichever comes first), `content.js` adds a class to `<html>` that hides the overlay. The curtain **lifts** and the page renders in its real colors.
 
-That's the entire extension.
+The overlay is declarative user-origin CSS (manifest `content_scripts.css`), so it paints before the page and isn't blocked by strict page CSP. The lift is just a `className` write — also CSP-safe.
+
+### What it does NOT do
+
+A curtain that lifts on load only covers the **loading** phase. Once it lifts, the page's real background shows — so a white page is still white after it loads. This kills the blank-white-frame flash during navigation/reload (including tabs reloaded by auto-discard extensions), but it does not darken an *already-loaded* light page. That would be permanent dark mode, which breaks light sites — exactly what this extension avoids.
+
+## Usage
+
+Click the toolbar icon → the popup shows:
+
+- **Loading curtain** — global on/off toggle. State persists via `storage.local`.
+- **Enable on this site** — per-site toggle for the current hostname. Unchecking it adds the site to the excluded list (curtain lifts immediately there). Checked by default.
+- **Excluded sites** — scrollable list of hostnames with remove (×) buttons.
+
+### Per-site exclusion
+
+Excluded sites lift the curtain immediately at `document_start` instead of waiting for load, so the overlay is gone within ~1 frame (the time it takes to read `storage.local`).
+
+**Match scope:** each excluded hostname covers itself and all subdomains. Adding `example.com` also excludes `sub.example.com`, `a.b.example.com`, etc. It does NOT cover sibling domains like `other-example.com` or `raw.githubusercontent.com` (not a subdomain of `github.com`).
+
+**Live toggle:** disabling the current site (or the global toggle) while a slow page is still loading lifts the curtain right away — no reload needed. A new curtain applies on the next navigation.
 
 ## Install
 
@@ -31,21 +50,15 @@ That's the entire extension.
 2. **Load Temporary Add-on…** → pick `manifest.json`.
 3. The extension stays loaded until the browser restarts.
 
-## Usage
-
-Click the toolbar icon → toggle **Dark Background**. State persists via `storage.local`.
-
-When disabled, `content.js` injects a small override stylesheet that reverts the curtain. When re-enabled, the override is removed and the curtain reapplies on the next page load.
-
 ## Files
 
 | File | Role |
 |---|---|
 | `manifest.json` | MV2 WebExtension manifest |
-| `curtain.css` | The actual curtain — user-origin CSS, no `!important` |
-| `content.js` | Disabled-state override toggle (storage listener) |
-| `background.js` | Seeds `enabled: true` on first install only |
-| `popup.html` / `popup.js` | Toolbar popup with the on/off toggle |
+| `curtain.css` | The curtain — opaque `html::before` overlay + `.anti-flashbang-lifted` hide rule (user-origin) |
+| `content.js` | Lift controller — adds the lifted class at `DOMContentLoaded` / safety timeout |
+| `background.js` | Storage seed (`reason === "install"`) + update migration |
+| `popup.html` / `popup.js` | Toolbar popup with global + per-site toggles and excluded list |
 | `audit.html` | Self-test page |
 | `icons/` | 16 / 48 / 128 px PNG icons |
 | `anti-flashbang.xpi` | Packaged build |
@@ -54,39 +67,49 @@ When disabled, `content.js` injects a small override stylesheet that reverts the
 
 | Permission | Why |
 |---|---|
-| `storage` | Persist the on/off toggle |
+| `storage` | Persist the on/off toggle and per-site excluded list |
 
-The `matches: ["<all_urls>"]` inside `content_scripts` provides the host access for the curtain — no separate `<all_urls>` host permission needed.
-
-Declares `data_collection_permissions: ["none"]`. No telemetry. No network calls. No remote code.
+That's the only permission. The curtain is declarative (`content_scripts` with its own `matches`), so no `<all_urls>` host permission is needed. Declares `data_collection_permissions: ["none"]`. No telemetry. No network calls. No remote code.
 
 ## How it works
 
 ```css
-/* curtain.css — injected at user origin via manifest content_scripts.css */
-html { background-color: #1a1a1a; }
-body { background-color: inherit; }
+/* curtain.css — user-origin, injected at document_start */
+html::before {
+  content: "";
+  position: fixed;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  background-color: #1a1a1a;
+  z-index: 2147483647;
+  pointer-events: none;
+}
+html.anti-flashbang-lifted::before { display: none !important; }
 ```
 
-The cascade:
+```js
+// content.js — lift at DOMContentLoaded or a 3s safety timeout
+function lift() { document.documentElement.classList.add("anti-flashbang-lifted"); }
+```
 
-- **Before author CSS loads:** UA defaults (transparent) lose to our user-origin rules → page paints dark.
-- **`<body>` parses:** body inherits html → still dark.
-- **Author CSS arrives:** author normal rules beat user normal rules → page renders exactly as the site intends.
+- **Before load:** the opaque `::before` overlay covers everything → solid dark, no white flash, no dark-on-dark.
+- **At `DOMContentLoaded` (or the safety timeout):** `content.js` adds `.anti-flashbang-lifted` → overlay hidden → real page revealed.
+- **Disabled / global-off:** `content.js` lifts immediately, so no curtain.
 
-No `!important`, no removal logic, no DOM mutation. Just cascade physics.
+`pointer-events: none` plus the safety timeout guarantee a stuck curtain can never trap the user.
 
-The `content.js` script is only there for the live-toggle case: when the user flips the popup to OFF, it injects a small override stylesheet that reverts our html/body bg. Flipping back ON removes the override.
+`background.js` only seeds storage on install and migrates on update — there's no dynamic registration to manage, since the curtain is declarative.
 
 ## Audit
 
-Open `audit.html` directly in Firefox to verify behavior:
+Open `audit.html` as a temporary add-on page (from an http(s) context) to verify:
 
-- Computed `<html>` background is dark (R < 50) at parse time
-- Override style absent when extension is enabled
-- Manual checks for update-persistence and CSP-strict sites are listed on the page
+- `html::before` overlay rule present (`#1a1a1a`, top z-index) at parse time
+- `.anti-flashbang-lifted` appears shortly after load (curtain lifts)
+- `disabledSites` is an array; `forcedSites` is absent (removed in v1.5)
+- Manual checks for transient behavior, safety timeout, exclusion, subdomain coverage, CSP-strict sites, and the global toggle
 
-Note: Firefox does not expose `performance.getEntriesByType("navigation")` for `file://` URLs, so the timing block will be empty when opened that way. Not a bug.
+Note: Firefox does not inject content scripts on `file://` by default and doesn't expose `performance.getEntriesByType("navigation")` for `file://` URLs — open the audit from a real page context, not directly off disk.
 
 ## Repacking the XPI
 
@@ -95,10 +118,6 @@ zip -r anti-flashbang.xpi \
     manifest.json content.js background.js curtain.css \
     popup.html popup.js audit.html icons/
 ```
-
-## Known limitation
-
-When the extension is toggled **off** mid-session, new page loads still paint the dark curtain for one storage roundtrip (~1 frame) before `content.js` applies the override. The async `chrome.storage` API can't be read synchronously at `document_start`. Eliminating this fully would require dynamic `contentScripts.register()` from the background script — possible, but the added complexity isn't worth it for a sub-frame flash.
 
 ## License
 

@@ -5,24 +5,67 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      width: 200px; padding: 16px;
+      width: 260px; padding: 16px;
       font-family: system-ui, sans-serif;
       background: #1a1a1a; color: #ddd;
+      font-size: 13px;
     }
     label {
       display: flex; align-items: center; gap: 10px;
-      cursor: pointer; font-size: 14px;
+      cursor: pointer;
     }
-    input[type="checkbox"] { width: 18px; height: 18px; accent-color: #4a9; }
-    .version { font-size: 11px; color: #666; margin-top: 10px; }
+    input[type="checkbox"] { width: 18px; height: 18px; accent-color: #4a9; flex-shrink: 0; }
+    input[type="checkbox"]:disabled { cursor: not-allowed; }
+    hr { border: none; border-top: 1px solid #333; margin: 14px 0; }
+    .section-title { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+    .site-hostname { color: #fff; font-weight: 600; margin-bottom: 6px; word-break: break-all; }
+    .list { max-height: 120px; overflow-y: auto; }
+    .list-empty { color: #555; font-style: italic; }
+    .list-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 0;
+    }
+    .list-item span { word-break: break-all; }
+    .list-item button {
+      background: none; border: none; color: #888; cursor: pointer;
+      font-size: 16px; line-height: 1; padding: 0 4px;
+      flex-shrink: 0;
+    }
+    .list-item button:hover { color: #c44; }
+    .hint { font-size: 11px; color: #777; margin-top: 6px; line-height: 1.4; }
+    .disabled-note { font-size: 11px; color: #666; margin-top: 6px; }
+    .version { font-size: 11px; color: #555; margin-top: 12px; }
   </style>
 </head>
 <body>
   <label>
-    <input type="checkbox" id="toggle">
-    Dark Background
+    <input type="checkbox" id="globalToggle">
+    <span>Loading curtain</span>
   </label>
-  <div class="version">Anti-Flashbang v1.0</div>
+  <div class="hint">
+    Covers the page with a dark overlay while it loads, then lifts once the page is ready.
+  </div>
+
+  <hr>
+
+  <div class="section-title">Current site</div>
+  <div class="site-hostname" id="siteHostname">...</div>
+  <label id="siteLabel">
+    <input type="checkbox" id="siteToggle">
+    <span>Enable on this site</span>
+  </label>
+  <div class="disabled-note" id="siteNote" hidden>
+    Disabled globally — re-enable above to toggle per-site.
+  </div>
+
+  <hr>
+
+  <div class="section-title">Excluded sites</div>
+  <div class="list" id="siteList">
+    <div class="list-empty">No sites excluded</div>
+  </div>
+
+  <div class="version">Anti-Flashbang v1.5</div>
   <script src="popup.js"></script>
 </body>
 </html>

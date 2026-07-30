@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Anti-Flashbang",
-  "version": "1.1",
-  "description": "Dark background only. No per-element inversion, no broken pages.",
+  "version": "1.5",
+  "description": "Transient dark curtain on page load. Lifts when the page is ready. No permanent dark mode, no broken pages.",
   "permissions": ["storage"],
   "content_scripts": [
     {
@@ -10,7 +10,7 @@
       "css": ["curtain.css"],
       "js": ["content.js"],
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": false
     }
   ],
   "background": {

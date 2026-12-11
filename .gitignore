@@ -20,5 +20,8 @@ CLAUDE.md
 .env
 *.local
 
+# Generated agent files (plans, sessions, audits) — never at project root
+.claude/
+
 # Logs
 *.log

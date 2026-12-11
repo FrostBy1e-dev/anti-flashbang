@@ -35,9 +35,35 @@
     .hint { font-size: 11px; color: #777; margin-top: 6px; line-height: 1.4; }
     .disabled-note { font-size: 11px; color: #666; margin-top: 6px; }
     .version { font-size: 11px; color: #555; margin-top: 12px; }
+    .notice {
+      background: #24211a; border: 1px solid #5a4b1f; border-radius: 6px;
+      padding: 10px; margin-bottom: 14px; line-height: 1.45;
+      font-size: 12px; color: #d8cfae;
+    }
+    .notice strong { color: #e8c766; display: block; margin-bottom: 4px; }
+    .notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .notice-actions button {
+      flex: 1; padding: 5px 6px; font-size: 11px; cursor: pointer;
+      white-space: nowrap;
+      border-radius: 4px; border: 1px solid #5a4b1f;
+      background: #3a3222; color: #e8c766;
+    }
+    .notice-actions button:hover { background: #4a4029; }
+    .notice-actions button.secondary { background: none; color: #8d8267; border-color: #3a3527; }
+    .notice-actions button.secondary:hover { background: #262319; }
   </style>
 </head>
 <body>
+  <div class="notice" id="v2Notice" hidden>
+    <strong>Anti-Flashbang 2.0 works differently</strong>
+    <span id="v2NoticeText">The curtain now lifts once the page loads, so it no longer darkens pages after they're done.</span>
+    <div class="notice-actions">
+      <button id="reenableBtn" hidden>Turn back on</button>
+      <button id="clearListBtn">Clear list</button>
+      <button id="dismissNoticeBtn" class="secondary">Keep it</button>
+    </div>
+  </div>
+
   <label>
     <input type="checkbox" id="globalToggle">
     <span>Loading curtain</span>
@@ -54,9 +80,7 @@
     <input type="checkbox" id="siteToggle">
     <span>Enable on this site</span>
   </label>
-  <div class="disabled-note" id="siteNote" hidden>
-    Disabled globally — re-enable above to toggle per-site.
-  </div>
+  <div class="disabled-note" id="siteNote" hidden></div>
 
   <hr>
 
@@ -65,7 +89,8 @@
     <div class="list-empty">No sites excluded</div>
   </div>
 
-  <div class="version">Anti-Flashbang v1.5</div>
+  <div class="version">Anti-Flashbang v2.0</div>
+  <script src="common.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

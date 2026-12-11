@@ -10,10 +10,14 @@
     h1, h2 { color: #eee; }
     h2 { margin-top: 32px; }
     code { color: #9cf; }
+    .context { border-left: 4px solid #c9a227; padding: 10px 12px; background: #221f16; margin: 12px 0; }
   </style>
 </head>
 <body>
-  <h1>Anti-Flashbang Audit — v1.5</h1>
+  <h1>Anti-Flashbang Audit — v2.0</h1>
+
+  <div class="context" id="contextBanner"></div>
+
   <div class="metric" id="results">Measuring...</div>
   <h2>Checks</h2>
   <div id="checks"></div>
@@ -21,112 +25,109 @@
   <div class="metric" id="storageCheck">Checking...</div>
   <h2>Timing</h2>
   <div class="metric" id="timestamps"></div>
-  <h2>Manual checks</h2>
+
+  <h2>Manual checks (real Firefox UI)</h2>
   <div class="metric">
-    <strong>1. Transient curtain (the core behavior):</strong> open any light site
-    (e.g. a Wikipedia article). At first paint you should see a solid dark overlay
-    covering the whole page. A beat after the page is ready it lifts, and the page
-    renders in its <em>real</em> colors. The article must NOT stay dark — if it does,
-    the lift failed.
+    <strong>1. Toolbar popup host display:</strong> click the toolbar icon on a live site
+    (and on a tab that was already open before loading the add-on). The popup must show
+    the real hostname and an enabled toggle — never <code>(unknown)</code>.
     <br><br>
-    <strong>2. Reload a heavy page:</strong> the curtain holds through load and lifts
-    at <code>DOMContentLoaded</code>. Late images may pop in after the reveal — expected
-    (we lift on structure-ready, not full load).
+    <strong>2. Icon context menu:</strong> right-click the toolbar icon. On a normal site,
+    the menu reads <code>Disable on &lt;host&gt;</code> / <code>Enable on &lt;host&gt;</code>
+    and toggles immediately. When globally off, on <code>about:</code>/extension pages, or
+    when excluded via a parent domain, it is grayed out with the reason shown.
     <br><br>
-    <strong>3. Safety timeout:</strong> throttle the network (DevTools → slow 3G) or
-    open a page with a never-finishing resource. The curtain must lift on its own at
-    the <code>SAFETY_TIMEOUT_MS</code> (3s) ceiling — it can never stick forever.
+    <strong>3. OFF badge:</strong> verify <code>OFF</code> shows globally when disabled,
+    and per-tab only on excluded sites when enabled (clearing again after navigating back).
     <br><br>
-    <strong>4. Disabled site:</strong> add this site to the excluded list via the popup,
-    reload. At most ~1 frame of curtain (while async storage resolves) then no held
-    overlay. Acceptable trade-off — only affects sites you explicitly opted out of.
+    <strong>4. Strict CSP site:</strong> open <code>https://github.com</code> (or a light-themed
+    strict-CSP page). The curtain paints during load and lifts cleanly — declarative author-level
+    CSS plus an attribute toggle, neither blocked by <code>style-src</code>.
     <br><br>
-    <strong>5. Global off:</strong> turn the "Loading curtain" toggle off — no curtain
-    on any site. Per-site checkbox grays out.
-    <br><br>
-    <strong>6. iframe-heavy page:</strong> a news site with embeds/ads should NOT show
-    dark boxes over its iframes — the curtain is top-frame only
-    (<code>all_frames: false</code>).
-    <br><br>
-    <strong>7. CSP-strict site:</strong> open <code>https://github.com</code>. The
-    curtain still applies — it's user-origin declarative CSS + a className toggle,
-    neither of which is blocked by <code>style-src</code> CSP.
-    <br><br>
-    <strong>8. Subdomain coverage:</strong> add an apex domain (e.g.
-    <code>example.com</code>) to the excluded list and visit <code>sub.example.com</code>
-    — the subdomain is excluded too. Sibling domains at different depths
-    (<code>raw.githubusercontent.com</code> vs <code>github.com</code>) are NOT matched.
-    <br><br>
-    <strong>9. Update persistence:</strong> toggle off, then reload/update the add-on.
-    The toggle and excluded list survive (background.js only seeds on
-    <code>reason === "install"</code>).
+    <strong>5. Heavy light site:</strong> load a Wikipedia article or heavy news page. Solid dark
+    curtain while loading, lifts cleanly into real light colors and never re-darkens (even if the
+    page mutates <code>&lt;html&gt;</code> classes).
   </div>
 
   <script>
     function $(id) { return document.getElementById(id); }
 
+    // This page is meaningful in two different contexts, and each can only test
+    // half of the extension. Report the inapplicable half as N/A, not as a failure.
+    var isExtensionPage = location.protocol === "moz-extension:";
+    var extStorage = (typeof browser !== "undefined" && browser.storage && browser.storage.local)
+      ? browser.storage.local
+      : ((typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) ? chrome.storage.local : null);
+
+    $("contextBanner").innerHTML = isExtensionPage
+      ? '<strong>Context: extension page</strong><br>Storage checks run here. Curtain checks are ' +
+        'N/A — Firefox does not inject content scripts into <code>moz-extension://</code> pages. ' +
+        'To test the lift attribute, serve this file over http (e.g. <code>python3 -m http.server</code>) ' +
+        'and open it there.'
+      : '<strong>Context: web page</strong><br>Curtain lift checks run here. Storage checks are N/A — ' +
+        'extension storage is not exposed to page scripts. To inspect storage, open this ' +
+        'file as an extension page from <code>about:debugging</code>.';
+
     var html = document.documentElement;
-    var beforeStyle = getComputedStyle(html, "::before");
-    var beforeBg = beforeStyle.backgroundColor;
-    var beforeZ = beforeStyle.zIndex;
-    var hasCurtainRule = !!beforeBg.match(/rgb\(\s*26\s*,\s*26\s*,\s*26/); // #1a1a1a
-    var isLifted = html.classList.contains("anti-flashbang-lifted");
+    var isLifted = html.getAttribute("data-anti-flashbang") === "lifted";
+    var beforeBg = getComputedStyle(html, "::before").backgroundColor;
 
     var entries = performance.getEntriesByType("navigation");
     var nav = entries.length ? entries[0] : null;
 
     var checks = [];
-    var passes = [];
+    var applicable = [];
 
-    checks.push({
-      label: "Curtain overlay rule present (html::before #1a1a1a)",
-      pass: hasCurtainRule,
-      detail: "::before background: " + beforeBg + ", z-index: " + beforeZ +
-        (hasCurtainRule
-          ? " — user-origin curtain.css applied."
-          : " — WARNING: overlay rule not found. On file:// the content script does not inject; load as a temporary add-on and test on a real http(s) page.")
-    });
-    passes.push(hasCurtainRule);
-
-    checks.push({
-      label: "Curtain lift state",
-      pass: true,
-      detail: isLifted
-        ? "html has .anti-flashbang-lifted — curtain has lifted (page is ready, or this is a disabled site)."
-        : "html lacks .anti-flashbang-lifted — curtain is still up (page loading) or content.js hasn't run yet."
-    });
+    if (isExtensionPage) {
+      checks.push({
+        state: "na",
+        label: "Curtain lift attribute (data-anti-flashbang=\"lifted\")",
+        detail: "N/A on an extension page — content scripts are not injected here by design."
+      });
+    } else {
+      checks.push({
+        state: "info",
+        label: "Curtain state at script parse time",
+        detail: isLifted
+          ? 'html already has data-anti-flashbang="lifted" (ready or excluded site); ::before bg=' + beforeBg
+          : 'html lacks data-anti-flashbang="lifted" — curtain still active during load (::before bg=' + beforeBg + ').'
+      });
+    }
 
     if (nav) {
       checks.push({
-        label: "Navigation timing available",
-        pass: true,
+        state: "info",
+        label: "Navigation timing",
         detail: "domInteractive: " + nav.domInteractive.toFixed(1) +
           "ms, domComplete: " + nav.domComplete.toFixed(1) +
           "ms, loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms"
       });
-    } else {
-      checks.push({
-        label: "Navigation timing",
-        pass: false,
-        detail: "Firefox doesn't expose navigation entries for file:// URLs — expected, not a bug."
-      });
     }
 
-    var allPass = passes.every(Boolean);
-    $("results").innerHTML =
-      '<div style="font-size:18px;margin-bottom:8px;">' +
-      (allPass ? '<span class="pass">PASS</span>' : '<span class="info">PARTIAL</span>') +
-      '</div>' +
-      "Opaque overlay covers the page during load; content.js lifts it at DOMContentLoaded (or a 3s safety timeout). No permanent dark layer.";
+    function render() {
+      var badge = { pass: "#4a9", fail: "#c44", info: "#c9a227", na: "#666" };
+      var word = { pass: "PASS", fail: "FAIL", info: "INFO", na: "N/A" };
+      $("checks").innerHTML = checks.map(function (c) {
+        return '<div style="margin:6px 0;padding:8px;border-left:4px solid ' + badge[c.state] + ';">' +
+          '<strong>' + word[c.state] + '</strong> &mdash; ' + c.label + '<br>' +
+          '<small style="color:#888;">' + c.detail + '</small></div>';
+      }).join("");
 
-    $("checks").innerHTML = checks.map(function(c) {
-      return '<div style="margin:6px 0;padding:8px;border-left:4px solid ' + (c.pass ? '#4a9' : '#c44') + ';">' +
-        '<strong>' + (c.pass ? 'PASS' : 'FAIL') + '</strong> &mdash; ' + c.label + '<br>' +
-        '<small style="color:#888;">' + c.detail + '</small></div>';
-    }).join("");
+      var allPass = applicable.every(Boolean);
+      $("results").innerHTML =
+        '<div style="font-size:18px;margin-bottom:8px;">' +
+        (applicable.length === 0
+          ? '<span class="info">' + (isExtensionPage ? 'NO CURTAIN CHECKS IN THIS CONTEXT' : 'WAITING FOR LOAD CHECK...') + '</span>'
+          : (allPass ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>')) +
+        '</div>' +
+        "Author-level declarative overlay covers the page while DOM and stylesheets load, then lifts via " +
+        'data-anti-flashbang="lifted" so curtain.css contributes zero rules post-load.';
+    }
 
-    try {
-      chrome.storage.local.get(["enabled", "disabledSites", "forcedSites"], function(data) {
+    render();
+
+    if (extStorage) {
+      extStorage.get(["enabled", "disabledSites", "forcedSites", "showV2Notice"]).then(function (data) {
         var disabledOk = Array.isArray(data.disabledSites);
         var noForced = !("forcedSites" in data) || data.forcedSites === undefined;
         var ok = disabledOk && noForced;
@@ -135,32 +136,44 @@
           ' &mdash; enabled: ' + JSON.stringify(data.enabled) +
           '<br>disabledSites: ' +
           (disabledOk ? 'array (' + data.disabledSites.length + ' entries)' : JSON.stringify(data.disabledSites)) +
-          '<br>forcedSites: ' + (noForced ? 'absent (correctly removed in v1.5)' : JSON.stringify(data.forcedSites) + ' — stale key, should have been migrated out');
+          '<br>forcedSites: ' + (noForced ? 'absent (correctly removed)' : JSON.stringify(data.forcedSites) + ' — stale key') +
+          '<br>showV2Notice: ' + JSON.stringify(data.showV2Notice) +
+          (data.showV2Notice ? ' — migration banner pending in popup' : ' — no banner pending');
       });
-    } catch (e) {
+    } else {
       $("storageCheck").innerHTML =
-        '<span class="info">INFO</span> &mdash; chrome.storage unavailable from file:// — load as a temporary add-on and open this from an http(s) context instead.';
+        '<span class="info">N/A</span> &mdash; extension storage is not exposed to page scripts. ' +
+        'Open this file as an extension page (about:debugging → this add-on → audit.html) to inspect storage.';
     }
 
     $("timestamps").innerHTML = [
+      "context: " + (isExtensionPage ? "moz-extension://" : location.protocol + "//"),
       "timeOrigin: " + performance.timeOrigin,
       "now: " + performance.now().toFixed(1) + "ms",
       nav ? "domInteractive: " + nav.domInteractive.toFixed(1) + "ms" : "",
-      nav ? "domComplete: " + nav.domComplete.toFixed(1) + "ms" : "",
-      nav ? "loadEventEnd: " + nav.loadEventEnd.toFixed(1) + "ms" : ""
+      nav ? "domComplete: " + nav.domComplete.toFixed(1) + "ms" : ""
     ].filter(Boolean).join("<br>");
 
-    window.addEventListener("load", function() {
-      setTimeout(function() {
-        var liftedNow = document.documentElement.classList.contains("anti-flashbang-lifted");
-        var row = document.createElement("div");
-        row.style.cssText = "margin:12px 0;padding:8px;border-left:4px solid " + (liftedNow ? "#4a9" : "#c44") + ";";
-        row.innerHTML = '<strong>' + (liftedNow ? 'PASS' : 'FAIL') + '</strong> &mdash; Curtain lifted after load<br>' +
-          '<small style="color:#888;">.anti-flashbang-lifted ' + (liftedNow ? 'present' : 'MISSING') +
-          ' shortly after load — the overlay must be gone by now so the page shows its real colors.</small>';
-        $("checks").appendChild(row);
-      }, 200);
-    });
+    if (!isExtensionPage) {
+      window.addEventListener("load", function () {
+        setTimeout(function () {
+          var liftedNow = document.documentElement.getAttribute("data-anti-flashbang") === "lifted";
+          var postBg = getComputedStyle(document.documentElement, "::before").backgroundColor;
+          var cleanBefore = postBg === "rgba(0, 0, 0, 0)" || postBg === "transparent";
+          applicable.push(liftedNow && cleanBefore);
+          checks.push({
+            state: (liftedNow && cleanBefore) ? "pass" : "fail",
+            label: "Curtain lifted cleanly after load",
+            detail: 'data-anti-flashbang=' + JSON.stringify(document.documentElement.getAttribute("data-anti-flashbang")) +
+              ', post-load ::before bg=' + postBg +
+              ((liftedNow && cleanBefore)
+                ? " — overlay gone and curtain.css contributes no rules."
+                : " — FAIL: overlay or background still active after load.")
+          });
+          render();
+        }, 200);
+      });
+    }
   </script>
 </body>
 </html>

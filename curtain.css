@@ -1,26 +1,34 @@
-/* Anti-Flashbang — transient opaque curtain.
-   An opaque overlay covers the whole viewport at first paint, hiding the
-   page (and any white flash) during load. content.js adds the
-   .anti-flashbang-lifted class at DOMContentLoaded (or a safety timeout),
-   which hides the overlay and reveals the page in its real colors.
-   Injected at user-stylesheet origin via manifest content_scripts.css. */
+/* Anti-Flashbang — transient opaque curtain (fail-open).
+   Injected declaratively at document_start as an author-level stylesheet after
+   page sheets. The overlay rule only matches while <html> is NOT marked
+   lifted, so once content.js sets data-anti-flashbang="lifted" this sheet
+   contributes nothing to the page (any site-authored html::before is left
+   untouched). Scoped to @media screen so print leaves pages untouched.
+   Fail-open ceiling: even if no script runs, the overlay hides itself after
+   4s via a 0s animation with a 4s delay (JS normally lifts far earlier). */
 
-html::before {
-  content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-color: #1a1a1a;
-  z-index: 2147483647;
-  pointer-events: none; /* defensive: a stuck curtain can never trap clicks */
+@media screen {
+  html:not([data-anti-flashbang="lifted"])::before {
+    content: "" !important;
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: #1a1a1a !important;
+    visibility: visible;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    z-index: 2147483647 !important;
+    pointer-events: none !important; /* defensive: a stuck curtain can never trap clicks */
+    animation: anti-flashbang-fail-open 0s linear 4s forwards !important;
+  }
 }
 
-html.anti-flashbang-lifted::before {
-  display: none !important;
-}
-
-@media print {
-  html::before { display: none !important; } /* never print the curtain */
+@keyframes anti-flashbang-fail-open {
+  to { visibility: hidden; }
 }

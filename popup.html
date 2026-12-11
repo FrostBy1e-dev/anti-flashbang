@@ -41,9 +41,10 @@
       font-size: 12px; color: #d8cfae;
     }
     .notice strong { color: #e8c766; display: block; margin-bottom: 4px; }
-    .notice-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     .notice-actions button {
       flex: 1; padding: 5px 6px; font-size: 11px; cursor: pointer;
+      white-space: nowrap;
       border-radius: 4px; border: 1px solid #5a4b1f;
       background: #3a3222; color: #e8c766;
     }
@@ -55,10 +56,9 @@
 <body>
   <div class="notice" id="v2Notice" hidden>
     <strong>Anti-Flashbang 2.0 works differently</strong>
-    The curtain now lifts once the page loads, so it no longer darkens pages
-    after they're done. Sites you excluded to work around that are probably
-    safe to un-exclude — and while they stay excluded, they'll still flash white.
+    <span id="v2NoticeText">The curtain now lifts once the page loads, so it no longer darkens pages after they're done.</span>
     <div class="notice-actions">
+      <button id="reenableBtn" hidden>Turn back on</button>
       <button id="clearListBtn">Clear list</button>
       <button id="dismissNoticeBtn" class="secondary">Keep it</button>
     </div>
@@ -90,6 +90,7 @@
   </div>
 
   <div class="version">Anti-Flashbang v2.0</div>
+  <script src="common.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

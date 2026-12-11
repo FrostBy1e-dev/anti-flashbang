@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Anti-Flashbang",
-  "version": "2.0",
+  "version": "2.0.1",
   "description": "Transient dark curtain on page load. Lifts when the page is ready. No permanent dark mode, no broken pages.",
   "permissions": ["storage", "menus", "<all_urls>"],
   "content_scripts": [

@@ -41,8 +41,10 @@ browser.storage.onChanged.addListener((changes, areaName) => {
 // Install seed + update migration
 // ---------------------------------------------------------------------------
 
-function isBeforeV2(version) {
-  const major = parseInt(String(version).split(".")[0], 10);
+function needsV2Notice(version) {
+  const str = String(version);
+  if (str === "2.0") return true;
+  const major = parseInt(str.split(".")[0], 10);
   return Number.isFinite(major) && major < 2;
 }
 
@@ -69,10 +71,11 @@ browser.runtime.onInstalled.addListener(async (details) => {
 
   // v2.0 changed the model: the curtain now lifts on load instead of darkening
   // the page permanently. Exclusions (or turning the add-on off) made to work
-  // around 1.x are obsolete — surface a one-time notice in the popup. Never
+  // around 1.x are obsolete — surface a one-time notice in the popup. Also
+  // cover upgrades from the broken 2.0 upload whose onInstalled threw. Never
   // modify user settings automatically.
   const list = Array.isArray(data.disabledSites) ? data.disabledSites : [];
-  if (isBeforeV2(details.previousVersion) && (list.length > 0 || data.enabled === false)) {
+  if (needsV2Notice(details.previousVersion) && (list.length > 0 || data.enabled === false)) {
     await browser.storage.local.set({ showV2Notice: true });
   }
 });
